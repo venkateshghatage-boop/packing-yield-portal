@@ -448,120 +448,413 @@ if menu == "1️⃣ Step 1: Daily Stock Entry":
   )
 
   sku_df = read_df("SELECT * FROM sku_master")
-
-  col_sel1, col_sel2 = st.columns(2)
-  with col_sel2:
-    mat_type = st.radio(
-        "Material Category",
-        ["Carton (Nos)", "Laminate (Kg)"],
-        horizontal=True,
-    )
-    uom = "Nos" if "Carton" in mat_type else "Kg"
-
+  bulk_tab, single_tab = st.tabs(
+      ["📋 All-SKU Bulk Entry", "1️⃣ Single SKU Entry"]
+  )
   laminate_skus = ["11.5", "9", "180"]
   all_skus = sku_df["sku"].tolist()
-  if "Laminate" in mat_type:
-    sku_list = [s for s in all_skus if s in laminate_skus]
-  else:
-    sku_list = [s for s in all_skus if s not in laminate_skus]
 
-  with col_sel1:
-    entry_date = st.date_input("Date", datetime.today())
-    selected_sku = st.selectbox("Select SKU", sku_list)
+  with bulk_tab:
+    bulk_date_col, bulk_category_col = st.columns(2)
+    with bulk_date_col:
+      bulk_entry_date = st.date_input(
+          "Date", datetime.today().date(), key="bulk_entry_date"
+      )
+    with bulk_category_col:
+      bulk_category = st.radio(
+          "Material Category",
+          ["All SKUs", "Carton (Nos)", "Laminate (Kg)"],
+          horizontal=True,
+          key="bulk_material_category",
+      )
 
-  if not sku_list:
-    st.warning("No SKUs available for this material category in SKU Master.")
-  else:
-    sku_row = sku_df[sku_df["sku"] == selected_sku].iloc[0]
+    prefill_opening = st.checkbox(
+        "Pre-fill Opening Stock from previous Closing Stock",
+        key="bulk_prefill_opening",
+    )
+    allow_duplicates = st.checkbox(
+        "Allow duplicate entry for same Date & SKU",
+        key="bulk_allow_duplicates",
+    )
 
-    with st.form("stock_entry_form", clear_on_submit=True):
-      c1, c2, c3 = st.columns(3)
-      with c1:
-        cfc_code = st.text_input("CFC SAP Code", value=sku_row["cfc_sap_code"])
-        mat_code = st.text_input(
-            "Material Code", value=sku_row["material_code"]
+    if bulk_category == "Carton (Nos)":
+      bulk_skus = [sku for sku in all_skus if sku not in laminate_skus]
+    elif bulk_category == "Laminate (Kg)":
+      bulk_skus = [sku for sku in all_skus if sku in laminate_skus]
+    else:
+      bulk_skus = all_skus
+
+    if not bulk_skus:
+      st.warning("No SKUs available for this material category in SKU Master.")
+    else:
+      previous_closing = {}
+      if prefill_opening:
+        previous_df = read_df(
+            "SELECT sku, uom, closing FROM daily_records WHERE date < ?"
+            " ORDER BY date DESC, id DESC",
+            (str(bulk_entry_date),),
         )
-      with c2:
-        default_mat = (
+        for _, previous_row in previous_df.iterrows():
+          key = (str(previous_row["sku"]), str(previous_row["uom"]))
+          if key not in previous_closing and not pd.isna(
+              previous_row["closing"]
+          ):
+            previous_closing[key] = float(previous_row["closing"])
+
+      bulk_rows = []
+      for _, sku_row in sku_df.iterrows():
+        sku = str(sku_row["sku"])
+        if sku not in bulk_skus:
+          continue
+        sku_uom = str(sku_row["uom"])
+        material_description = (
             sku_row["material_name"]
-            if uom == "Nos"
-            else f"Laminate - {selected_sku}"
+            if sku_uom == "Nos"
+            else f"Laminate - {sku}"
         )
-        mat_desc = st.text_input("Material Description", value=default_mat)
-        opening = st.number_input(
-            f"Opening Stock ({uom})",
-            min_value=0.0,
-            value=None,
-            placeholder="Enter quantity",
-            format="%.2f",
-        )
-      with c3:
-        issue_qty = st.number_input(
-            f"Issue Qty ({uom})",
-            min_value=0.0,
-            value=None,
-            placeholder="Enter quantity",
-            format="%.2f",
-        )
-        closing = st.number_input(
-            f"Closing Stock ({uom})",
-            min_value=0.0,
-            value=None,
-            placeholder="Enter quantity",
-            format="%.2f",
+        bulk_rows.append(
+            {
+                "SKU": sku,
+                "UOM": sku_uom,
+                "CFC SAP Code": sku_row["cfc_sap_code"],
+                "Material Code": sku_row["material_code"],
+                "Material Description": material_description,
+                "Opening Stock": previous_closing.get((sku, sku_uom)),
+                "Issue Qty": None,
+                "Closing Stock": None,
+                "Remarks": "",
+            }
         )
 
-      remarks = st.text_input("Remarks (Optional)")
-      submitted = st.form_submit_button("Save Daily Stock Entry")
+      bulk_df = pd.DataFrame(bulk_rows)
+      for quantity_column in ("Opening Stock", "Issue Qty", "Closing Stock"):
+        bulk_df[quantity_column] = pd.Series(
+            bulk_df[quantity_column], dtype="float64"
+        )
 
-      if submitted:
-        if opening is None or issue_qty is None or closing is None:
-          st.error(
-              "❌ Opening Stock, Issue Qty, and Closing Stock are required."
-              " Enter 0 if there is no quantity."
-          )
-        else:
+      with st.form("bulk_stock_entry_form", clear_on_submit=True):
+        edited_bulk_df = st.data_editor(
+            bulk_df,
+            column_config={
+                "SKU": st.column_config.TextColumn("SKU"),
+                "UOM": st.column_config.TextColumn("UOM"),
+                "CFC SAP Code": st.column_config.TextColumn("CFC SAP Code"),
+                "Material Code": st.column_config.TextColumn("Material Code"),
+                "Material Description": st.column_config.TextColumn(
+                    "Material Description"
+                ),
+                "Opening Stock": st.column_config.NumberColumn(
+                    "Opening Stock",
+                    min_value=0.0,
+                    format="%.2f",
+                    step=1.0,
+                ),
+                "Issue Qty": st.column_config.NumberColumn(
+                    "Issue Qty",
+                    min_value=0.0,
+                    format="%.2f",
+                    step=1.0,
+                ),
+                "Closing Stock": st.column_config.NumberColumn(
+                    "Closing Stock",
+                    min_value=0.0,
+                    format="%.2f",
+                    step=1.0,
+                ),
+                "Remarks": st.column_config.TextColumn("Remarks"),
+            },
+            disabled=[
+                "SKU",
+                "UOM",
+                "CFC SAP Code",
+                "Material Code",
+                "Material Description",
+            ],
+            hide_index=True,
+            width="stretch",
+            height=max(420, 42 * (len(bulk_df) + 1)),
+            alt="Daily opening, issue, and closing stock entry for all selected SKUs",
+            key=(
+                f"bulk_stock_editor_{bulk_entry_date}_"
+                f"{bulk_category}_{prefill_opening}"
+            ),
+        )
+        bulk_submitted = st.form_submit_button(
+            "💾 Save All Filled SKUs", type="primary", width="stretch"
+        )
+
+      if bulk_submitted:
+        filled_rows = []
+        incomplete_skus = []
+        negative_skus = []
+        quantity_columns = ("Opening Stock", "Issue Qty", "Closing Stock")
+
+        for _, edited_row in edited_bulk_df.iterrows():
+          values = [edited_row[column] for column in quantity_columns]
+          has_values = [not pd.isna(value) for value in values]
+          if not any(has_values):
+            continue
+          if not all(has_values):
+            incomplete_skus.append(str(edited_row["SKU"]))
+            continue
+
+          opening, issue_qty, closing = (float(value) for value in values)
           actual_consumption = round((opening + issue_qty) - closing, 2)
           if actual_consumption < 0:
+            negative_skus.append(str(edited_row["SKU"]))
+
+          filled_rows.append(
+              {
+                  "sku": str(edited_row["SKU"]),
+                  "uom": str(edited_row["UOM"]),
+                  "opening": opening,
+                  "issue_qty": issue_qty,
+                  "closing": closing,
+                  "consumption": actual_consumption,
+                  "remarks": (
+                      ""
+                      if pd.isna(edited_row["Remarks"])
+                      else str(edited_row["Remarks"])
+                  ),
+              }
+          )
+
+        validation_failed = False
+        if incomplete_skus:
+          st.error(
+              "Opening Stock, Issue Qty, and Closing Stock are required for "
+              f"these SKUs: {', '.join(incomplete_skus)}. Type 0 if there is "
+              "no quantity."
+          )
+          validation_failed = True
+        if negative_skus:
+          st.error(
+              "Closing stock cannot exceed Opening + Issue Qty for these "
+              f"SKUs: {', '.join(negative_skus)}."
+          )
+          validation_failed = True
+
+        if not filled_rows and not incomplete_skus:
+          st.warning(
+              "Please enter Opening, Issue, and Closing for at least one SKU."
+          )
+        elif not validation_failed:
+          duplicates = []
+          sku_master_by_name = {
+              str(row["sku"]): row for _, row in sku_df.iterrows()
+          }
+          conn = get_conn()
+          try:
+            with conn:
+              cursor = conn.cursor()
+              if not allow_duplicates:
+                cursor.execute(
+                    q("SELECT sku, uom FROM daily_records WHERE date = ?"),
+                    (str(bulk_entry_date),),
+                )
+                existing_entries = {
+                    (str(existing_sku), str(existing_uom))
+                    for existing_sku, existing_uom in cursor.fetchall()
+                }
+                duplicates = [
+                    row["sku"]
+                    for row in filled_rows
+                    if (row["sku"], row["uom"]) in existing_entries
+                ]
+
+              if not duplicates:
+                insert_rows = []
+                updated_at = str(datetime.now())
+                for row in filled_rows:
+                  sku_row = sku_master_by_name[row["sku"]]
+                  material_description = (
+                      sku_row["material_name"]
+                      if row["uom"] == "Nos"
+                      else f"Laminate - {row['sku']}"
+                  )
+                  insert_rows.append(
+                      (
+                          str(bulk_entry_date),
+                          row["sku"],
+                          sku_row["cfc_sap_code"],
+                          sku_row["material_code"],
+                          material_description,
+                          row["uom"],
+                          row["opening"],
+                          row["issue_qty"],
+                          row["closing"],
+                          row["consumption"],
+                          float(sku_row["bom_per_mt"]),
+                          float(sku_row["map_rate"]),
+                          row["remarks"],
+                          updated_at,
+                          user_stamp,
+                          user_stamp,
+                      )
+                  )
+                cursor.executemany(
+                    q("""INSERT INTO daily_records (
+                        date, sku, cfc_sap_code, material_code, material, uom,
+                        opening, issue_qty, closing, consumption,
+                        production_mt, bom, std_consumption, diff, map_rate,
+                        variance_rs, yield_pct, remarks, status, updated_at,
+                        entered_by, updated_by
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, ?, 0, 0,
+                        ?, 'Pending Production', ?, ?, ?)"""),
+                    insert_rows,
+                )
+          finally:
+            conn.close()
+
+          if duplicates:
             st.error(
-                "❌ Closing stock cannot be greater than (Opening + Issue Qty)."
+                "An entry already exists for this Date & SKU (SKU + UOM) on "
+                f"{bulk_entry_date}: {', '.join(duplicates)}. Enable "
+                "'Allow duplicate entry for same Date & SKU' to save duplicates."
             )
           else:
-            conn = get_conn()
-            c = conn.cursor()
-            c.execute(
-                q("""INSERT INTO daily_records (
-                    date, sku, cfc_sap_code, material_code, material, uom,
-                    opening, issue_qty, closing, consumption,
-                    production_mt, bom, std_consumption, diff, map_rate, variance_rs, yield_pct,
-                    remarks, status, updated_at, entered_by, updated_by
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, ?, 0, 0, ?, 'Pending Production', ?, ?, ?)"""),
-                (
-                    str(entry_date),
-                    selected_sku,
-                    cfc_code,
-                    mat_code,
-                    mat_desc,
-                    uom,
-                    opening,
-                    issue_qty,
-                    closing,
-                    actual_consumption,
-                    float(sku_row["bom_per_mt"]),
-                    float(sku_row["map_rate"]),
-                    remarks,
-                    str(datetime.now()),
-                    user_stamp,
-                    user_stamp,
-                ),
-            )
-            conn.commit()
-            conn.close()
             st.success(
-                f"✅ Saved by {user_stamp}! Actual Consumption ="
-                f" {actual_consumption:,.2f} {uom}. Update Production MT after 24"
-                " hours."
+                f"✅ Saved {len(filled_rows)} SKU entries by {user_stamp}."
             )
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "SKU": row["sku"],
+                            "UOM": row["uom"],
+                            "Actual Consumption": row["consumption"],
+                        }
+                        for row in filled_rows
+                    ]
+                ),
+                column_config={
+                    "Actual Consumption": st.column_config.NumberColumn(
+                        "Actual Consumption", format="%.2f"
+                    )
+                },
+                hide_index=True,
+                alt="Saved SKUs and calculated actual consumption",
+            )
+
+  with single_tab:
+    col_sel1, col_sel2 = st.columns(2)
+    with col_sel2:
+      mat_type = st.radio(
+          "Material Category",
+          ["Carton (Nos)", "Laminate (Kg)"],
+          horizontal=True,
+          key="single_material_category",
+      )
+      uom = "Nos" if "Carton" in mat_type else "Kg"
+
+    if "Laminate" in mat_type:
+      sku_list = [s for s in all_skus if s in laminate_skus]
+    else:
+      sku_list = [s for s in all_skus if s not in laminate_skus]
+
+    with col_sel1:
+      entry_date = st.date_input(
+          "Date", datetime.today(), key="single_entry_date"
+      )
+      selected_sku = st.selectbox("Select SKU", sku_list)
+
+    if not sku_list:
+      st.warning("No SKUs available for this material category in SKU Master.")
+    else:
+      sku_row = sku_df[sku_df["sku"] == selected_sku].iloc[0]
+
+      with st.form("stock_entry_form", clear_on_submit=True):
+        c1, c2, c3 = st.columns(3)
+        with c1:
+          cfc_code = st.text_input(
+              "CFC SAP Code", value=sku_row["cfc_sap_code"]
+          )
+          mat_code = st.text_input(
+              "Material Code", value=sku_row["material_code"]
+          )
+        with c2:
+          default_mat = (
+              sku_row["material_name"]
+              if uom == "Nos"
+              else f"Laminate - {selected_sku}"
+          )
+          mat_desc = st.text_input("Material Description", value=default_mat)
+          opening = st.number_input(
+              f"Opening Stock ({uom})",
+              min_value=0.0,
+              value=None,
+              placeholder="Enter quantity",
+              format="%.2f",
+          )
+        with c3:
+          issue_qty = st.number_input(
+              f"Issue Qty ({uom})",
+              min_value=0.0,
+              value=None,
+              placeholder="Enter quantity",
+              format="%.2f",
+          )
+          closing = st.number_input(
+              f"Closing Stock ({uom})",
+              min_value=0.0,
+              value=None,
+              placeholder="Enter quantity",
+              format="%.2f",
+          )
+
+        remarks = st.text_input("Remarks (Optional)")
+        submitted = st.form_submit_button("Save Daily Stock Entry")
+
+        if submitted:
+          if opening is None or issue_qty is None or closing is None:
+            st.error(
+                "❌ Opening Stock, Issue Qty, and Closing Stock are required."
+                " Enter 0 if there is no quantity."
+            )
+          else:
+            actual_consumption = round((opening + issue_qty) - closing, 2)
+            if actual_consumption < 0:
+              st.error(
+                  "❌ Closing stock cannot be greater than (Opening + Issue Qty)."
+              )
+            else:
+              conn = get_conn()
+              c = conn.cursor()
+              c.execute(
+                  q("""INSERT INTO daily_records (
+                      date, sku, cfc_sap_code, material_code, material, uom,
+                      opening, issue_qty, closing, consumption,
+                      production_mt, bom, std_consumption, diff, map_rate,
+                      variance_rs, yield_pct, remarks, status, updated_at,
+                      entered_by, updated_by
+                  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, ?, 0, 0,
+                      ?, 'Pending Production', ?, ?, ?)"""),
+                  (
+                      str(entry_date),
+                      selected_sku,
+                      cfc_code,
+                      mat_code,
+                      mat_desc,
+                      uom,
+                      opening,
+                      issue_qty,
+                      closing,
+                      actual_consumption,
+                      float(sku_row["bom_per_mt"]),
+                      float(sku_row["map_rate"]),
+                      remarks,
+                      str(datetime.now()),
+                      user_stamp,
+                      user_stamp,
+                  ),
+              )
+              conn.commit()
+              conn.close()
+              st.success(
+                  f"✅ Saved by {user_stamp}! Actual Consumption ="
+                  f" {actual_consumption:,.2f} {uom}. Update Production MT after 24"
+                  " hours."
+              )
 
 # =========================================================
 # STEP 2: 24-HR PRODUCTION UPDATE
