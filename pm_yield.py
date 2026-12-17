@@ -5,6 +5,7 @@ import os
 import sqlite3
 from datetime import datetime
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
 try:
@@ -694,101 +695,667 @@ elif menu == "2️⃣ Step 2: 24-Hr Production Update":
 # MODULE 3: DAY-WISE DASHBOARD & EXPORT
 # =========================================================
 elif menu == "📊 Day-Wise Dashboard":
-  st.subheader("Day-Wise Consumption, Yield & Variance Dashboard")
+  st.markdown(
+      """
+      <style>
+      .dashboard-header {
+        display:flex; align-items:center; justify-content:space-between;
+        gap:1rem; padding:0.8rem 1.1rem; margin:0.15rem 0 0.8rem;
+        border:1px solid rgba(148,163,184,.22); border-radius:14px;
+        background:linear-gradient(115deg,rgba(30,41,59,.86),rgba(15,23,42,.65));
+      }
+      .dashboard-title {font-size:1.28rem;font-weight:700;line-height:1.3}
+      .dashboard-subtitle {font-size:.82rem;color:#aab8ca;margin-top:.18rem}
+      .live-badge,.status-badge {
+        display:inline-block;padding:.22rem .58rem;border-radius:999px;
+        font-size:.72rem;font-weight:650;white-space:nowrap;
+      }
+      .live-badge {color:#86efac;background:rgba(34,197,94,.12);border:1px solid rgba(34,197,94,.3)}
+      .status-badge-complete {color:#86efac;background:rgba(34,197,94,.12)}
+      .status-badge-pending {color:#fcd34d;background:rgba(245,158,11,.14)}
+      .summary-bar {
+        display:flex;flex-wrap:wrap;align-items:center;gap:.55rem 1.15rem;
+        padding:.58rem .85rem;margin-bottom:1rem;border-radius:10px;
+        background:rgba(30,41,59,.48);border:1px solid rgba(148,163,184,.13);
+        color:#cbd5e1;font-size:.81rem;
+      }
+      .kpi-card {
+        min-height:104px;padding:.9rem 1rem;margin:.1rem 0 .45rem;
+        border:1px solid rgba(148,163,184,.2);border-radius:13px;
+        background:linear-gradient(145deg,rgba(30,41,59,.82),rgba(15,23,42,.72));
+        transition:border-color .18s ease,transform .18s ease,box-shadow .18s ease;
+      }
+      .kpi-card:hover {border-color:rgba(96,165,250,.58);transform:translateY(-2px);box-shadow:0 8px 24px rgba(2,6,23,.28)}
+      .kpi-label {color:#aab8ca;font-size:.76rem;letter-spacing:.025em;margin-bottom:.4rem}
+      .kpi-value {color:#f8fafc;font-size:1.32rem;font-weight:700;line-height:1.2}
+      .kpi-detail {color:#94a3b8;font-size:.73rem;margin-top:.32rem}
+      .quick-start-card {
+        padding:1rem 1.1rem;border:1px solid rgba(96,165,250,.2);
+        border-radius:14px;background:rgba(15,23,42,.55);height:100%;
+      }
+      .quick-start-step {color:#93c5fd;font-size:.72rem;font-weight:700;letter-spacing:.06em}
+      .quick-start-title {font-size:.96rem;font-weight:650;margin:.35rem 0}
+      .quick-start-text {color:#aab8ca;font-size:.8rem}
+      </style>
+      <div class="dashboard-header">
+        <div>
+          <div class="dashboard-title">📊 Day-Wise Dashboard</div>
+          <div class="dashboard-subtitle">Executive production, yield &amp; material analytics</div>
+        </div>
+        <span class="live-badge">● LIVE SUMMARY</span>
+      </div>
+      """,
+      unsafe_allow_html=True,
+  )
 
   df = read_df("SELECT * FROM daily_records ORDER BY date DESC, id DESC")
+  if df.empty:
+    df["_date"] = pd.to_datetime(pd.Series(dtype="object"))
+    df["_category"] = pd.Series(dtype="object")
+  else:
+    df["_date"] = pd.to_datetime(df["date"], errors="coerce")
+    df["_category"] = df.apply(
+        lambda row: (
+            "Laminate (Kg)"
+            if str(row.get("uom", "")).strip().lower() == "kg"
+            or "laminate" in str(row.get("material", "")).lower()
+            else "Carton (Nos)"
+        ),
+        axis=1,
+    )
+    for numeric_col in (
+        "production_mt",
+        "consumption",
+        "std_consumption",
+        "diff",
+        "variance_rs",
+        "yield_pct",
+    ):
+      df[numeric_col] = pd.to_numeric(df[numeric_col], errors="coerce").fillna(0)
+
+  pending_all = df[df["status"] == "Pending Production"]
+  latest_update = (
+      pd.to_datetime(df["updated_at"], errors="coerce").max()
+      if not df.empty
+      else pd.NaT
+  )
+  latest_update_label = (
+      latest_update.strftime("%d %b %Y")
+      if pd.notna(latest_update)
+      else "No updates yet"
+  )
+  st.markdown(
+      f"""
+      <div class="summary-bar">
+        <span><strong>{len(df):,}</strong> total records</span>
+        <span>Last updated: <strong>{latest_update_label}</strong></span>
+        <span class="status-badge status-badge-complete">
+          {int((df["status"] == "Completed").sum()):,} completed
+        </span>
+        <span class="status-badge status-badge-pending">
+          {len(pending_all):,} pending 24-hr production
+        </span>
+      </div>
+      """,
+      unsafe_allow_html=True,
+  )
 
   if df.empty:
-    st.warning(
-        "No records found yet. Start by adding a record in Step 1: Daily Stock"
-        " Entry."
-    )
-  else:
-    f1, f2, f3 = st.columns(3)
-    with f1:
+    st.markdown("#### Your analytics workspace is ready")
+    st.caption("Once stock entries are recorded, this dashboard will populate with live performance insights.")
+    quick_cols = st.columns(3)
+    quick_steps = [
+        ("STEP 1", "Daily Stock Entry", "Record the date, SKU, and opening / issue / closing quantities."),
+        ("STEP 2", "24-Hr Production Update", "Enter completed production after 24 hours to calculate yield and variance."),
+        ("ANALYTICS", "Executive Dashboard", "Review production, consumption, yield, and material cost performance."),
+    ]
+    for col, (step, title, description) in zip(quick_cols, quick_steps):
+      with col:
+        st.markdown(
+            f"""
+            <div class="quick-start-card">
+              <div class="quick-start-step">{step}</div>
+              <div class="quick-start-title">{title}</div>
+              <div class="quick-start-text">{description}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    st.info("Operators: begin with **1️⃣ Step 1: Daily Stock Entry** in the sidebar. Complete the production update in Step 2 to unlock yield analytics.")
+
+  with st.expander("🔎 Smart Filters", expanded=True):
+    filter_cols = st.columns(3)
+    with filter_cols[0]:
       status_filter = st.selectbox(
-          "Status", ["Completed", "Pending Production", "All"]
+          "Record status",
+          ["Completed", "Pending Production", "All"],
+          index=0,
+          key="dashboard_status_filter",
       )
-    with f2:
+      date_preset = st.selectbox(
+          "Quick date range",
+          ["All Dates", "Last 7 Days", "Last 30 Days", "Custom Range"],
+          key="dashboard_date_preset",
+      )
+    with filter_cols[1]:
+      category_filter = st.selectbox(
+          "Material category",
+          ["All", "Carton (Nos)", "Laminate (Kg)"],
+          key="dashboard_category_filter",
+      )
+      sku_options = sorted(df["sku"].dropna().astype(str).unique().tolist())
       sku_filter = st.multiselect(
-          "Filter by SKU",
-          options=df["sku"].unique().tolist(),
-          default=df["sku"].unique().tolist(),
+          "SKU",
+          options=sku_options,
+          default=sku_options,
+          key="dashboard_sku_filter",
       )
-    with f3:
-      date_options = ["All Dates"] + sorted(
-          df["date"].astype(str).unique().tolist(), reverse=True
+    with filter_cols[2]:
+      operator_values = sorted(
+          df["entered_by"].dropna().astype(str).unique().tolist()
+      ) if not df.empty else []
+      operator_options = ["All Operators"] + operator_values
+      operator_filter = st.selectbox(
+          "Operator (entered_by)",
+          operator_options,
+          key="dashboard_operator_filter",
       )
-      date_filter = st.selectbox("Filter by Date", date_options)
+      from_date = to_date = None
+      if date_preset == "Custom Range":
+        date_col1, date_col2 = st.columns(2)
+        with date_col1:
+          from_date = st.date_input(
+              "From", value=datetime.today().date(), key="dashboard_from_date"
+          )
+        with date_col2:
+          to_date = st.date_input(
+              "To", value=datetime.today().date(), key="dashboard_to_date"
+          )
 
-    filtered_df = df.copy()
-    if status_filter != "All":
-      filtered_df = filtered_df[filtered_df["status"] == status_filter]
-    if sku_filter:
-      filtered_df = filtered_df[filtered_df["sku"].isin(sku_filter)]
-    if date_filter != "All Dates":
-      filtered_df = filtered_df[filtered_df["date"].astype(str) == date_filter]
+  if not df.empty and not (df["status"] == "Completed").any() and len(pending_all):
+    st.info("There are only pending production records. Choose **Pending Production** in the status filter to review them.")
+  if from_date is not None and to_date is not None and from_date > to_date:
+    st.warning("The custom date range is invalid: the From date must be on or before the To date.")
 
-    k1, k2, k3 = st.columns(3)
-    k1.metric("Records Shown", len(filtered_df))
-    k2.metric(
-        "Total Production (MT)", f"{filtered_df['production_mt'].sum():,.2f}"
+  filtered_df = df.copy()
+  if status_filter != "All":
+    filtered_df = filtered_df[filtered_df["status"] == status_filter]
+  if category_filter != "All":
+    filtered_df = filtered_df[filtered_df["_category"] == category_filter]
+  if sku_filter:
+    filtered_df = filtered_df[filtered_df["sku"].astype(str).isin(sku_filter)]
+  if operator_filter != "All Operators":
+    filtered_df = filtered_df[
+        filtered_df["entered_by"].fillna("").astype(str) == operator_filter
+    ]
+  if date_preset == "Last 7 Days":
+    range_start = pd.Timestamp.today().normalize() - pd.Timedelta(days=6)
+    filtered_df = filtered_df[filtered_df["_date"] >= range_start]
+  elif date_preset == "Last 30 Days":
+    range_start = pd.Timestamp.today().normalize() - pd.Timedelta(days=29)
+    filtered_df = filtered_df[filtered_df["_date"] >= range_start]
+  elif date_preset == "Custom Range" and from_date is not None and to_date is not None:
+    if from_date <= to_date:
+      filtered_df = filtered_df[
+          filtered_df["_date"].dt.date.between(from_date, to_date)
+      ]
+    else:
+      filtered_df = filtered_df.iloc[0:0]
+
+  completed_df = filtered_df[filtered_df["status"] == "Completed"]
+  pending_count = len(pending_all)
+  total_production = completed_df["production_mt"].sum()
+  actual_total = completed_df["consumption"].sum()
+  standard_total = completed_df["std_consumption"].sum()
+  weighted_yield = (
+      standard_total / actual_total * 100
+      if actual_total > 0
+      else completed_df["yield_pct"].mean() if not completed_df.empty else 0
+  )
+  net_variance = completed_df["variance_rs"].sum()
+
+  def render_kpi(column, label, value, detail="", color="#f8fafc"):
+    column.markdown(
+        f"""
+        <div class="kpi-card">
+          <div class="kpi-label">{label}</div>
+          <div class="kpi-value" style="color:{color}">{value}</div>
+          <div class="kpi-detail">{detail}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
-    k3.metric(
-        "Net Variance (₹)", f"₹ {filtered_df['variance_rs'].sum():,.2f}"
+
+  kpis = st.columns(5)
+  render_kpi(kpis[0], "Total Production (MT)", f"{total_production:,.2f}", "Completed records in current view")
+  yield_color = "#4ade80" if weighted_yield >= 100 else "#f87171"
+  render_kpi(
+      kpis[1],
+      "Weighted / Avg Yield",
+      f"{weighted_yield:,.2f}%",
+      f"{weighted_yield - 100:+,.2f}% vs 100% target",
+      yield_color,
+  )
+  variance_color = "#4ade80" if net_variance >= 0 else "#f87171"
+  variance_detail = "Favorable / saving" if net_variance >= 0 else "Loss / over-consumption"
+  render_kpi(
+      kpis[2], "Net Variance (₹)", f"₹ {net_variance:,.2f}", variance_detail, variance_color
+  )
+  render_kpi(kpis[3], "Completed Records", f"{len(completed_df):,}", "In current view")
+  pending_color = "#fbbf24" if pending_count else "#4ade80"
+  render_kpi(
+      kpis[4],
+      "Pending 24-Hr Updates",
+      f"{pending_count:,}",
+      "Across all dates",
+      pending_color,
+  )
+
+  overview_tab, sku_tab, ledger_tab, pending_tab = st.tabs(
+      [
+          "📈 Overview & Charts",
+          "📦 SKU Summary",
+          "📋 Detailed Ledger & Export",
+          "⏳ Pending 24-Hr Queue",
+      ]
+  )
+
+  def style_plot(fig, height=390):
+    fig.update_layout(
+        template="plotly_dark",
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        height=height,
+        margin=dict(l=12, r=12, t=48, b=12),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        hoverlabel=dict(bgcolor="#111827", font_color="#f8fafc"),
     )
+    return fig
 
-    st.dataframe(filtered_df, width="stretch", hide_index=True)
+  with overview_tab:
+    chart_col1, chart_col2 = st.columns(2)
+    daily = completed_df.dropna(subset=["_date"]).groupby("_date", as_index=False).agg(
+        variance=("variance_rs", "sum")
+    ).sort_values("_date")
+    if daily.empty:
+      chart_col1.info("No completed, dated records are available for the daily variance chart.")
+    else:
+      daily["cumulative_variance"] = daily["variance"].cumsum()
+      daily_fig = go.Figure()
+      daily_fig.add_trace(
+          go.Bar(
+              x=daily["_date"],
+              y=daily["variance"],
+              name="Daily Variance",
+              marker_color=[
+                  "#22c55e" if value >= 0 else "#ef4444"
+                  for value in daily["variance"]
+              ],
+              hovertemplate="%{x|%d %b %Y}<br>Variance: ₹ %{y:,.2f}<extra></extra>",
+          )
+      )
+      daily_fig.add_trace(
+          go.Scatter(
+              x=daily["_date"],
+              y=daily["cumulative_variance"],
+              name="Cumulative Variance",
+              mode="lines+markers",
+              yaxis="y2",
+              line=dict(color="#60a5fa", width=2),
+              hovertemplate="%{x|%d %b %Y}<br>Cumulative: ₹ %{y:,.2f}<extra></extra>",
+          )
+      )
+      daily_fig.update_layout(
+          title="Daily Variance (₹) & Cumulative Trend",
+          yaxis=dict(title="Daily Variance (₹)"),
+          yaxis2=dict(title="Cumulative (₹)", overlaying="y", side="right", showgrid=False),
+      )
+      chart_col1.plotly_chart(style_plot(daily_fig), width="stretch", config={"responsive": True})
 
-    # Export filtered data
-    try:
+    sku_variance = completed_df.groupby("sku", as_index=False).agg(
+        variance=("variance_rs", "sum")
+    ).sort_values("variance", ascending=True)
+    if sku_variance.empty:
+      chart_col2.info("No completed records are available for the SKU variance chart.")
+    else:
+      sku_fig = go.Figure(
+          go.Bar(
+              x=sku_variance["variance"],
+              y=sku_variance["sku"].astype(str),
+              orientation="h",
+              marker_color=[
+                  "#ef4444" if value < 0 else "#22c55e"
+                  for value in sku_variance["variance"]
+              ],
+              hovertemplate="SKU %{y}<br>Net variance: ₹ %{x:,.2f}<extra></extra>",
+          )
+      )
+      sku_fig.update_layout(
+          title="SKU-Wise Net Variance (₹)",
+          xaxis_title="Variance (₹)",
+          yaxis_title="SKU",
+          yaxis=dict(autorange="reversed"),
+      )
+      chart_col2.plotly_chart(style_plot(sku_fig, max(390, 34 * len(sku_variance) + 110)), width="stretch", config={"responsive": True})
+
+    chart_col3, chart_col4 = st.columns(2)
+    yield_daily = completed_df.dropna(subset=["_date"]).groupby("_date", as_index=False).agg(
+        actual=("consumption", "sum"),
+        standard=("std_consumption", "sum"),
+    ).sort_values("_date")
+    if yield_daily.empty:
+      chart_col3.info("No completed, dated records are available for the yield trend.")
+    else:
+      yield_daily["yield_pct"] = yield_daily.apply(
+          lambda row: row["standard"] / row["actual"] * 100 if row["actual"] > 0 else 100,
+          axis=1,
+      )
+      yield_fig = go.Figure()
+      yield_fig.add_trace(
+          go.Scatter(
+              x=yield_daily["_date"],
+              y=yield_daily["yield_pct"],
+              name="Yield",
+              mode="lines+markers",
+              line=dict(color="#a78bfa", width=2.5),
+              hovertemplate="%{x|%d %b %Y}<br>Yield: %{y:.2f}%<extra></extra>",
+          )
+      )
+      yield_fig.add_hline(
+          y=100,
+          line_dash="dash",
+          line_color="#fbbf24",
+          annotation_text="100% Target",
+          annotation_position="top left",
+      )
+      yield_fig.update_layout(title="Yield % Trend by Date", xaxis_title="Date", yaxis_title="Yield (%)")
+      chart_col3.plotly_chart(style_plot(yield_fig), width="stretch", config={"responsive": True})
+
+    uom_options = ["Nos", "Kg"]
+    default_uom = "Kg" if category_filter == "Laminate (Kg)" else "Nos"
+    with chart_col4:
+      uom_filter = st.selectbox(
+          "Consumption chart UOM",
+          uom_options,
+          index=uom_options.index(default_uom),
+          key="dashboard_chart_uom",
+      )
+      uom_df = completed_df[completed_df["uom"].astype(str) == uom_filter]
+      consumption_by_sku = uom_df.groupby("sku", as_index=False).agg(
+          actual=("consumption", "sum"),
+          standard=("std_consumption", "sum"),
+      )
+      if consumption_by_sku.empty:
+        st.info(f"No completed records in {uom_filter} are available for this chart.")
+      else:
+        consumption_fig = go.Figure()
+        consumption_fig.add_trace(
+            go.Bar(
+                x=consumption_by_sku["sku"].astype(str),
+                y=consumption_by_sku["actual"],
+                name=f"Actual ({uom_filter})",
+                marker_color="#38bdf8",
+                hovertemplate="SKU %{x}<br>Actual: %{y:,.2f} " + uom_filter + "<extra></extra>",
+            )
+        )
+        consumption_fig.add_trace(
+            go.Bar(
+                x=consumption_by_sku["sku"].astype(str),
+                y=consumption_by_sku["standard"],
+                name=f"Standard ({uom_filter})",
+                marker_color="#a78bfa",
+                hovertemplate="SKU %{x}<br>Standard: %{y:,.2f} " + uom_filter + "<extra></extra>",
+            )
+        )
+        consumption_fig.update_layout(
+            title=f"Actual vs Standard Consumption ({uom_filter})",
+            xaxis_title="SKU",
+            yaxis_title=f"Consumption ({uom_filter})",
+            barmode="group",
+        )
+        st.plotly_chart(style_plot(consumption_fig), width="stretch", config={"responsive": True})
+
+  with sku_tab:
+    sku_summary = completed_df.groupby(["sku", "uom"], as_index=False).agg(
+        runs=("id", "count"),
+        total_prod_mt=("production_mt", "sum"),
+        actual_cons=("consumption", "sum"),
+        std_cons=("std_consumption", "sum"),
+        diff=("diff", "sum"),
+        variance_rs=("variance_rs", "sum"),
+    ).rename(
+        columns={
+            "sku": "SKU",
+            "uom": "UOM",
+            "runs": "Runs",
+            "total_prod_mt": "Total Prod MT",
+            "actual_cons": "Actual Cons",
+            "std_cons": "Std Cons",
+            "diff": "Diff",
+            "variance_rs": "Variance ₹",
+        }
+    )
+    if sku_summary.empty:
+      st.info("No completed records match the current filters. SKU performance will appear here after production updates.")
+    else:
+      sku_summary["Yield %"] = sku_summary.apply(
+          lambda row: (
+              row["Std Cons"] / row["Actual Cons"] * 100
+              if row["Actual Cons"] > 0
+              else 100
+          ),
+          axis=1,
+      )
+      sku_summary = sku_summary[
+          [
+              "sku",
+              "Runs",
+              "Total Prod MT",
+              "Actual Cons",
+              "Std Cons",
+              "Diff",
+              "Yield %",
+              "Variance ₹",
+              "uom",
+          ]
+      ]
+      st.dataframe(
+          sku_summary,
+          width="stretch",
+          hide_index=True,
+          column_config={
+              "Runs": st.column_config.NumberColumn("Runs", format="%d"),
+              "Total Prod MT": st.column_config.NumberColumn("Total Prod MT", format="%.2f"),
+              "Actual Cons": st.column_config.NumberColumn("Actual Cons", format="%.2f"),
+              "Std Cons": st.column_config.NumberColumn("Std Cons", format="%.2f"),
+              "Diff": st.column_config.NumberColumn("Diff", format="%.2f"),
+              "Yield %": st.column_config.ProgressColumn(
+                  "Yield %",
+                  format="%.2f%%",
+                  min_value=0,
+                  max_value=200,
+              ),
+              "Variance ₹": st.column_config.NumberColumn("Variance (₹)", format="₹ %.2f"),
+          },
+      )
+
+  with ledger_tab:
+    search_term = st.text_input(
+        "Search remarks, material, SAP code, or operator",
+        placeholder="Type to search the current filtered records",
+        key="dashboard_ledger_search",
+    )
+    ledger_df = filtered_df.copy()
+    if search_term.strip():
+      searchable = (
+          ledger_df[["remarks", "material", "cfc_sap_code", "entered_by"]]
+          .fillna("")
+          .astype(str)
+          .agg(" ".join, axis=1)
+      )
+      ledger_df = ledger_df[
+          searchable.str.contains(search_term.strip(), case=False, regex=False)
+      ]
+
+    if ledger_df.empty:
+      st.info("No ledger records match the current filters and search.")
+    else:
+      ledger_columns = [
+          "date",
+          "id",
+          "sku",
+          "material",
+          "cfc_sap_code",
+          "material_code",
+          "uom",
+          "consumption",
+          "production_mt",
+          "std_consumption",
+          "diff",
+          "yield_pct",
+          "variance_rs",
+          "status",
+          "remarks",
+          "entered_by",
+          "updated_by",
+          "updated_at",
+      ]
+      ledger_display = ledger_df[ledger_columns].rename(
+          columns={
+              "date": "Date",
+              "id": "Record ID",
+              "sku": "SKU",
+              "material": "Material",
+              "cfc_sap_code": "SAP Code",
+              "material_code": "Material Code",
+              "uom": "UOM",
+              "consumption": "Actual Cons",
+              "production_mt": "Production (MT)",
+              "std_consumption": "Std Cons",
+              "diff": "Diff",
+              "yield_pct": "Yield %",
+              "variance_rs": "Variance (₹)",
+              "status": "Status",
+              "remarks": "Remarks",
+              "entered_by": "Entered By",
+              "updated_by": "Updated By",
+              "updated_at": "Last Updated",
+          }
+      )
+      st.dataframe(
+          ledger_display,
+          width="stretch",
+          hide_index=True,
+          column_config={
+              "Record ID": st.column_config.NumberColumn("Record ID", format="%d"),
+              "Actual Cons": st.column_config.NumberColumn("Actual Cons", format="%.2f"),
+              "Production (MT)": st.column_config.NumberColumn("Production (MT)", format="%.4f"),
+              "Std Cons": st.column_config.NumberColumn("Std Cons", format="%.2f"),
+              "Diff": st.column_config.NumberColumn("Diff", format="%.2f"),
+              "Yield %": st.column_config.ProgressColumn(
+                  "Yield %",
+                  format="%.2f%%",
+                  min_value=0,
+                  max_value=200,
+              ),
+              "Variance (₹)": st.column_config.NumberColumn("Variance (₹)", format="₹ %.2f"),
+          },
+      )
       excel_buf = io.BytesIO()
       with pd.ExcelWriter(excel_buf, engine="openpyxl") as writer:
-        filtered_df.to_excel(writer, index=False, sheet_name="Packing_Yield")
-      st.download_button(
-          label="📥 Download Excel Report",
-          data=excel_buf.getvalue(),
-          file_name=f"packing_yield_{datetime.today().strftime('%Y%m%d')}.xlsx",
-          mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      )
-    except ImportError:
-      st.download_button(
-          label="📥 Download CSV Report",
-          data=filtered_df.to_csv(index=False).encode("utf-8"),
-          file_name=f"packing_yield_{datetime.today().strftime('%Y%m%d')}.csv",
-          mime="text/csv",
-      )
+        ledger_df.drop(columns=["_date", "_category"], errors="ignore").to_excel(
+            writer, index=False, sheet_name="Packing_Yield"
+        )
+      download_cols = st.columns(2)
+      with download_cols[0]:
+        st.download_button(
+            label="📥 Download Excel (.xlsx)",
+            data=excel_buf.getvalue(),
+            file_name=f"packing_yield_{datetime.today().strftime('%Y%m%d')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            width="stretch",
+        )
+      with download_cols[1]:
+        st.download_button(
+            label="📥 Download CSV",
+            data=ledger_df.drop(columns=["_date", "_category"], errors="ignore").to_csv(index=False).encode("utf-8"),
+            file_name=f"packing_yield_{datetime.today().strftime('%Y%m%d')}.csv",
+            mime="text/csv",
+            width="stretch",
+        )
 
     if is_admin:
-      st.divider()
-      st.markdown("#### Delete a Record (Admin Only)")
-      del_col1, del_col2 = st.columns([3, 1], vertical_alignment="bottom")
-      with del_col1:
-        row_labels = {
-            int(row["id"]): (
-                f"ID #{int(row['id'])} | {row['date']} | SKU: {row['sku']} |"
-                f" {row['material']} ({row['status']})"
-            )
-            for _, row in df.iterrows()
-        }
-        record_to_delete = st.selectbox(
-            "Select record to delete",
-            options=list(row_labels.keys()),
-            format_func=lambda x: row_labels[x],
-            key="dashboard_delete_select",
-        )
-      with del_col2:
-        if st.button("🗑️ Delete Record", type="primary", width="stretch"):
-          conn = get_conn()
-          c = conn.cursor()
-          c.execute(
-              q("DELETE FROM daily_records WHERE id = ?"),
-              (int(record_to_delete),),
+      with st.expander("🗑️ Delete a Record (Admin only)", expanded=False):
+        if df.empty:
+          st.info("There are no records to delete.")
+        else:
+          row_labels = {
+              int(row["id"]): (
+                  f"ID #{int(row['id'])} | {row['date']} | SKU: {row['sku']} | "
+                  f"{row['material']} ({row['status']})"
+              )
+              for _, row in df.iterrows()
+          }
+          record_to_delete = st.selectbox(
+              "Select record to delete",
+              options=list(row_labels.keys()),
+              format_func=lambda record_id: row_labels[record_id],
+              key="dashboard_delete_select",
           )
-          conn.commit()
-          conn.close()
-          st.success(f"🗑️ Deleted record ID #{int(record_to_delete)}.")
-          st.rerun()
+          if st.button("🗑️ Delete Record", type="primary", width="stretch"):
+            conn = get_conn()
+            c = conn.cursor()
+            c.execute(
+                q("DELETE FROM daily_records WHERE id = ?"),
+                (int(record_to_delete),),
+            )
+            conn.commit()
+            conn.close()
+            st.success(f"🗑️ Deleted record ID #{int(record_to_delete)}.")
+            st.rerun()
+
+  with pending_tab:
+    if pending_all.empty:
+      st.success("🎉 The 24-hour production queue is clear.")
+    else:
+      queue = pending_all.copy()
+      queue["Days Pending"] = (
+          pd.Timestamp.today().normalize() - queue["_date"].dt.normalize()
+      ).dt.days.clip(lower=0).fillna(0).astype(int)
+      queue_display = queue[
+          [
+              "Days Pending",
+              "date",
+              "id",
+              "sku",
+              "material",
+              "consumption",
+              "uom",
+              "entered_by",
+              "remarks",
+          ]
+      ].rename(
+          columns={
+              "date": "Entry Date",
+              "id": "Record ID",
+              "sku": "SKU",
+              "material": "Material",
+              "consumption": "Consumption",
+              "uom": "UOM",
+              "entered_by": "Operator",
+              "remarks": "Remarks",
+          }
+      ).sort_values(["Days Pending", "Entry Date"], ascending=[False, True])
+      st.dataframe(
+          queue_display,
+          width="stretch",
+          hide_index=True,
+          column_config={
+              "Days Pending": st.column_config.NumberColumn("Days Pending", format="%d"),
+              "Record ID": st.column_config.NumberColumn("Record ID", format="%d"),
+              "Consumption": st.column_config.NumberColumn("Consumption", format="%.2f"),
+          },
+      )
 
 # =========================================================
 # MODULE 4: SKU MASTER (BOM & MAP)
