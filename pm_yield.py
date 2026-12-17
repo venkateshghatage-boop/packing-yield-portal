@@ -488,61 +488,79 @@ if menu == "1️⃣ Step 1: Daily Stock Entry":
         )
         mat_desc = st.text_input("Material Description", value=default_mat)
         opening = st.number_input(
-            f"Opening Stock ({uom})", min_value=0.0, format="%.2f"
+            f"Opening Stock ({uom})",
+            min_value=0.0,
+            value=None,
+            placeholder="Enter quantity",
+            format="%.2f",
         )
       with c3:
         issue_qty = st.number_input(
-            f"Issue Qty ({uom})", min_value=0.0, format="%.2f"
+            f"Issue Qty ({uom})",
+            min_value=0.0,
+            value=None,
+            placeholder="Enter quantity",
+            format="%.2f",
         )
         closing = st.number_input(
-            f"Closing Stock ({uom})", min_value=0.0, format="%.2f"
+            f"Closing Stock ({uom})",
+            min_value=0.0,
+            value=None,
+            placeholder="Enter quantity",
+            format="%.2f",
         )
 
       remarks = st.text_input("Remarks (Optional)")
       submitted = st.form_submit_button("Save Daily Stock Entry")
 
       if submitted:
-        actual_consumption = round((opening + issue_qty) - closing, 2)
-        if actual_consumption < 0:
+        if opening is None or issue_qty is None or closing is None:
           st.error(
-              "❌ Closing stock cannot be greater than (Opening + Issue Qty)."
+              "❌ Opening Stock, Issue Qty, and Closing Stock are required."
+              " Enter 0 if there is no quantity."
           )
         else:
-          conn = get_conn()
-          c = conn.cursor()
-          c.execute(
-              q("""INSERT INTO daily_records (
-                  date, sku, cfc_sap_code, material_code, material, uom,
-                  opening, issue_qty, closing, consumption,
-                  production_mt, bom, std_consumption, diff, map_rate, variance_rs, yield_pct,
-                  remarks, status, updated_at, entered_by, updated_by
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, ?, 0, 0, ?, 'Pending Production', ?, ?, ?)"""),
-              (
-                  str(entry_date),
-                  selected_sku,
-                  cfc_code,
-                  mat_code,
-                  mat_desc,
-                  uom,
-                  opening,
-                  issue_qty,
-                  closing,
-                  actual_consumption,
-                  float(sku_row["bom_per_mt"]),
-                  float(sku_row["map_rate"]),
-                  remarks,
-                  str(datetime.now()),
-                  user_stamp,
-                  user_stamp,
-              ),
-          )
-          conn.commit()
-          conn.close()
-          st.success(
-              f"✅ Saved by {user_stamp}! Actual Consumption ="
-              f" {actual_consumption:,.2f} {uom}. Update Production MT after 24"
-              " hours."
-          )
+          actual_consumption = round((opening + issue_qty) - closing, 2)
+          if actual_consumption < 0:
+            st.error(
+                "❌ Closing stock cannot be greater than (Opening + Issue Qty)."
+            )
+          else:
+            conn = get_conn()
+            c = conn.cursor()
+            c.execute(
+                q("""INSERT INTO daily_records (
+                    date, sku, cfc_sap_code, material_code, material, uom,
+                    opening, issue_qty, closing, consumption,
+                    production_mt, bom, std_consumption, diff, map_rate, variance_rs, yield_pct,
+                    remarks, status, updated_at, entered_by, updated_by
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, ?, 0, 0, ?, 'Pending Production', ?, ?, ?)"""),
+                (
+                    str(entry_date),
+                    selected_sku,
+                    cfc_code,
+                    mat_code,
+                    mat_desc,
+                    uom,
+                    opening,
+                    issue_qty,
+                    closing,
+                    actual_consumption,
+                    float(sku_row["bom_per_mt"]),
+                    float(sku_row["map_rate"]),
+                    remarks,
+                    str(datetime.now()),
+                    user_stamp,
+                    user_stamp,
+                ),
+            )
+            conn.commit()
+            conn.close()
+            st.success(
+                f"✅ Saved by {user_stamp}! Actual Consumption ="
+                f" {actual_consumption:,.2f} {uom}. Update Production MT after 24"
+                " hours."
+            )
 
 # =========================================================
 # STEP 2: 24-HR PRODUCTION UPDATE
@@ -592,7 +610,11 @@ elif menu == "2️⃣ Step 2: 24-Hr Production Update":
       c1, c2, c3 = st.columns(3)
       with c1:
         prod_mt = st.number_input(
-            "Completed Production (MT)", min_value=0.0001, format="%.4f"
+            "Completed Production (MT)",
+            min_value=0.0,
+            value=None,
+            placeholder="Enter completed production",
+            format="%.4f",
         )
       with c2:
         bom_override = st.number_input(
@@ -607,45 +629,51 @@ elif menu == "2️⃣ Step 2: 24-Hr Production Update":
       calc_btn = st.form_submit_button("Calculate Yield & Complete Entry")
 
       if calc_btn:
-        std_cons = round(prod_mt * bom_override, 2)
-        diff = round(std_cons - float(rec["consumption"]), 2)
-        variance_rs = round(diff * map_override, 2)
-        yield_pct = round(
-            (std_cons / float(rec["consumption"]) * 100)
-            if rec["consumption"] > 0
-            else 100.0,
-            2,
-        )
+        if prod_mt is None:
+          st.error(
+              "❌ Completed Production (MT) is required."
+              " Enter 0 if there was no production."
+          )
+        else:
+          std_cons = round(prod_mt * bom_override, 2)
+          diff = round(std_cons - float(rec["consumption"]), 2)
+          variance_rs = round(diff * map_override, 2)
+          yield_pct = round(
+              (std_cons / float(rec["consumption"]) * 100)
+              if rec["consumption"] > 0
+              else 100.0,
+              2,
+          )
 
-        conn = get_conn()
-        c = conn.cursor()
-        c.execute(
-            q("""UPDATE daily_records
-               SET production_mt = ?, bom = ?, std_consumption = ?,
-                   diff = ?, map_rate = ?, variance_rs = ?, yield_pct = ?,
-                   remarks = ?, status = 'Completed', updated_at = ?, updated_by = ?
-               WHERE id = ?"""),
-            (
-                prod_mt,
-                bom_override,
-                std_cons,
-                diff,
-                map_override,
-                variance_rs,
-                yield_pct,
-                new_remarks,
-                str(datetime.now()),
-                user_stamp,
-                int(rec["id"]),
-            ),
-        )
-        conn.commit()
-        conn.close()
-        st.success(
-            f"✅ Updated by {user_stamp}! Yield: {yield_pct:.2f}% | Variance: ₹"
-            f" {variance_rs:,.2f}"
-        )
-        st.rerun()
+          conn = get_conn()
+          c = conn.cursor()
+          c.execute(
+              q("""UPDATE daily_records
+                 SET production_mt = ?, bom = ?, std_consumption = ?,
+                     diff = ?, map_rate = ?, variance_rs = ?, yield_pct = ?,
+                     remarks = ?, status = 'Completed', updated_at = ?, updated_by = ?
+                 WHERE id = ?"""),
+              (
+                  prod_mt,
+                  bom_override,
+                  std_cons,
+                  diff,
+                  map_override,
+                  variance_rs,
+                  yield_pct,
+                  new_remarks,
+                  str(datetime.now()),
+                  user_stamp,
+                  int(rec["id"]),
+              ),
+          )
+          conn.commit()
+          conn.close()
+          st.success(
+              f"✅ Updated by {user_stamp}! Yield: {yield_pct:.2f}% | Variance: ₹"
+              f" {variance_rs:,.2f}"
+          )
+          st.rerun()
 
     if is_admin:
       st.divider()
@@ -783,12 +811,26 @@ elif menu == "⚙️ SKU Master (BOM & MAP)":
         new_mat_name = st.text_input("Material Name")
       with s3:
         new_uom = st.selectbox("UOM", ["Nos", "Kg"])
-        new_bom = st.number_input("BOM per MT", min_value=0.0, format="%.2f")
-        new_map = st.number_input("MAP Rate (₹)", min_value=0.0, format="%.2f")
+        new_bom = st.number_input(
+            "BOM per MT",
+            min_value=0.0,
+            value=None,
+            placeholder="Enter BOM per MT",
+            format="%.2f",
+        )
+        new_map = st.number_input(
+            "MAP Rate (₹)",
+            min_value=0.0,
+            value=None,
+            placeholder="Enter MAP rate",
+            format="%.2f",
+        )
 
       if st.form_submit_button("Save SKU"):
         if not new_sku.strip():
           st.error("❌ SKU Code is required.")
+        elif new_bom is None or new_map is None:
+          st.error("❌ BOM per MT and MAP Rate are required.")
         else:
           conn = get_conn()
           c = conn.cursor()
